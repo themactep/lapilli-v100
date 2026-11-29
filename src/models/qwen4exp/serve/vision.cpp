@@ -23,8 +23,8 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     };
     if (!o.vision_in_engine) { reply_err("this engine was started without --vision"); return; }
     const bool video = cmd.rfind("ENCV ", 0) == 0;
-    if (pf_parts.size() != 1 || pf_parts[0].first < 0 || !stages.empty()) {
-        reply_err("the in-engine image encoder needs one GPU's expert cache with a prompt lend region");
+    if (pf_parts.size() > 1 || !stages.empty()) {
+        reply_err("the in-engine image encoder needs one GPU's expert cache");
         return;
     }
     std::vector<std::string> words;
@@ -144,12 +144,14 @@ void QfnRuntime::enc_command(const std::string& cmd) {
     apply_pending(true);
     if (!xq_drain()) { reply_err("an adaptive swap failed"); return; }
     if (cudaDeviceSynchronize() != cudaSuccess) { reply_err(std::string("device: ") + cudaGetErrorString(cudaGetLastError())); return; }
-    PfPart& p = pf_parts[0];
+    // A GPU-only run keeps its prompt buffers, so there is no prompt part; the cache itself is what an encode lends.
+    PfPart own{&xcache, &ss, &sp, -1, 0, g.n_layers, -1, -1, 0, {}};
+    PfPart& p = pf_parts.size() == 1 ? pf_parts[0] : own;
     if (!p.lent.empty()) { reply_err("a prompt's loan is still out"); return; }
     const int64_t k = serve_loans::cache_slots_for(*p.cache, vis_enc.arena_bytes(tokens));
-    // the room: the cache's tail down to the first slot whose expert has no RAM copy to refill it from (never
-    // less than the prompt path's loan region, which always has one)
-    auto lendable = [&]() -> int64_t {
+    // The first slot an encode may take: the cache tail whose experts the RAM copy holds (a GPU-only run keeps its
+    // prompt buffers, so there is no prompt loan, but the start still keeps the slots it would have lent in RAM).
+    auto lend_start = [&]() -> int64_t {
         std::vector<uint8_t> in_ram;
         if (srcp == &src && src.complement_ready()) {
             in_ram.resize(host_res.size());
@@ -157,7 +159,11 @@ void QfnRuntime::enc_command(const std::string& cmd) {
                 in_ram[i] = src.resident_blob((int64_t) i / g.n_expert, (int64_t) i % g.n_expert) != nullptr;
         }
         const int64_t floor = basalt::program::image_lend_floor(host_res, in_ram, p.cache->slots());
-        int64_t r = p.cache->slots() - std::min<int64_t>(floor, p.first);
+        return p.first >= 0 ? std::min<int64_t>(floor, p.first) : floor;
+    };
+    // the room: the cache's tail down to that slot
+    auto lendable = [&]() -> int64_t {
+        int64_t r = p.cache->slots() - lend_start();
         if (batch_on()) r = std::min<int64_t>(r, kLendCapDecoding);
         return r;
     };
@@ -183,6 +189,11 @@ void QfnRuntime::enc_command(const std::string& cmd) {
         basalt::log::info("basalt serve", "image encoder: %lld KV cells given back for %lld cache slots",
                      (long long) kv_given, (long long) k);
     const int32_t first = (int32_t) (p.cache->slots() - k);
+    if (first < lend_start()) {
+        reply_err("the image needs " + std::to_string((long long) k) + " expert-cache slots, " +
+                  std::to_string((long long) (p.cache->slots() - lend_start())) + " are lendable");
+        return;
+    }
     for (int64_t l = p.lb; l < p.le; ++l)
         for (int64_t ex = 0; ex < g.n_expert; ++ex) {
             const size_t i = (size_t) (l * g.n_expert + ex);
