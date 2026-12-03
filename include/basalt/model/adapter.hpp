@@ -162,7 +162,7 @@ public:
     /// first row, the same chunks and the same paths whatever its length.  The server places a turn checkpoint on it
     /// (prompt_parts.hpp, turn_on_grid), so a conversation continued from the cache reads the same chunks as the same
     /// conversation read from token 0, and gives its bits.  0: no such grid (the checkpoint stays on the last prompt token).
-    /// Used only with --exact-resume (LoadRequest::exact_resume); a model may read on it only then (Inkling 2 Mini).
+    /// Used only with --exact-resume (LoadRequest::exact_resume); a model may read on it only then.
     virtual int64_t prompt_grid() const { return 0; }
     /// The rows a decode_batch call holds in all; 0: this model's sessions do not batch their windows.
     virtual int batch_rows() const { return 0; }
