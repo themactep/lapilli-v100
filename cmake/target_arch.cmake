@@ -32,13 +32,8 @@ foreach(_a IN LISTS CMAKE_CUDA_ARCHITECTURES)
 endforeach()
 # the architecture of the targets that use the FP4 / block-scaled tensor-core instructions
 if(BASALT_CUDA_CC STREQUAL "70")
-  # (Lapilli) a V100 build never launches them: CUDA 12.6 and 12.7 do not know sm_120a, so they build for sm_70 there (their
-  # Blackwell instructions sit behind __CUDA_ARCH__ guards); a newer toolkit builds them for sm_120a, as Lapilli did before
-  if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.8)
-    set(BASALT_CUDA_ARCH_A "70")
-  else()
-    set(BASALT_CUDA_ARCH_A "120a-real")
-  endif()
+  # (Lapilli) always sm_70: a V100 cannot execute sm_120a, and the Blackwell instructions sit behind __CUDA_ARCH__ guards.
+  set(BASALT_CUDA_ARCH_A "70")
 else()
   set(BASALT_CUDA_ARCH_A "${BASALT_CUDA_CC}a-real")
 endif()
